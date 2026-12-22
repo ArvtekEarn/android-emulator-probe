@@ -20,7 +20,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "Probe ${{ github.run_number }}" --notes "Emulator boot logs of this run."
 
-  own-script:
+  # The private job's conditions without its app: small machine, and the steps that ran before the emulator.
+  small:
     needs: release
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -28,47 +29,45 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { id: api35, api: 35, cpus: "" }
-          - { id: api36, api: 36, cpus: "" }
-          - { id: api35-2cores, api: 35, cpus: "0,1" }
-          - { id: api36-2cores, api: 36, cpus: "0,1" }
+          - { id: small-own-35, api: 35, how: own, prelude: false, shrink: true }
+          - { id: small-own-36, api: 36, how: own, prelude: false, shrink: true }
+          - { id: small-prelude-own-35, api: 35, how: own, prelude: true, shrink: true }
+          - { id: small-prelude-action-35, api: 35, how: action, prelude: true, shrink: true }
+          - { id: big-prelude-own-35, api: 35, how: own, prelude: true, shrink: false }
     steps:
       - uses: actions/checkout@v7
+      - if: matrix.prelude
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - if: matrix.prelude
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: The steps the private job runs before the emulator
+        if: matrix.prelude
+        run: |
+          pip install -q pymupdf
+          curl -fsSL -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          java -jar bundletool.jar version
+          keytool -genkeypair -keystore throwaway.jks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -dname "CN=CI throwaway"
+          env | grep -E '^(LD_LIBRARY_PATH|JAVA_HOME|ANDROID|PATH|pythonLocation|PKG_CONFIG)' | cut -c1-400
+      - name: Shrink the machine to a private runner's size
+        if: matrix.shrink
+        run: bash probe/shrink.sh | tee shrink.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Boot the emulator (own script, logs kept)
+        if: matrix.how == 'own'
         env:
-          CPUS: ${{ matrix.cpus }}
+          BOOT_TIMEOUT: 420
+          TRIES: 1
         run: bash probe/boot.sh ${{ matrix.api }} out
-      - name: Attach the logs to the pre-release
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p out && cd out && zip -q "../own-${{ matrix.id }}.zip" ./* || echo "nothing in out"
-          cd .. && [ -f out/boot-report.txt ] && cp out/boot-report.txt "own-${{ matrix.id }}-report.txt"
-          cat out/preflight.txt >> "own-${{ matrix.id }}-report.txt" 2>/dev/null || true
-          gh release upload "$TAG" own-${{ matrix.id }}* --clobber --repo "$GITHUB_REPOSITORY"
-
-  action:
-    needs: release
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [35, 36]
-    steps:
-      - uses: actions/checkout@v7
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
       - name: Boot with the action
+        if: matrix.how == 'action'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
@@ -78,10 +77,14 @@ jobs:
           disable-animations: true
           emulator-options: ${{ env.EMU_OPTS }}
           script: bash probe/in-emulator.sh
-      - name: Attach the result to the pre-release
+      - name: Attach the logs to the pre-release
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -f out/action-report.txt ]; then cp out/action-report.txt "action-api${{ matrix.api }}-report.txt"; else echo "script not reached" > "action-api${{ matrix.api }}-report.txt"; fi
-          gh release upload "$TAG" "action-api${{ matrix.api }}-report.txt" --clobber --repo "$GITHUB_REPOSITORY"
+          R="${{ matrix.id }}-report.txt"
+          cat out/boot-report.txt out/action-report.txt out/preflight.txt shrink.txt > "$R" 2>/dev/null || true
+          [ -s "$R" ] || echo "nothing reached" > "$R"
+          echo "free at the end: $(free -m | awk '/Mem:/{print $7}') MB, disk $(df -h / | awk 'NR==2{print $4}')" >> "$R"
+          if [ -d out ]; then (cd out && zip -q "../${{ matrix.id }}.zip" ./*) || true; fi
+          gh release upload "$TAG" ${{ matrix.id }}* --clobber --repo "$GITHUB_REPOSITORY"
