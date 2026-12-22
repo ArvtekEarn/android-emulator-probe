@@ -50,4 +50,5 @@ jobs:
           cat ci-out/emulator-boot.txt out/action-report.txt shrink.txt > "$R" 2>/dev/null || true
           [ -s "$R" ] || echo "nothing reached" > "$R"
           echo "disk free at the end: $(df -h / | awk 'NR==2{print $4}')" >> "$R"
-          gh release upload "$TAG" "$R" --clobber --repo "$GITHUB_REPOSITORY"
+          (cd ci-out && zip -q "../candidate-shrink-${{ matrix.shrink }}.zip" ./*)
+          gh release upload "$TAG" "$R" "candidate-shrink-${{ matrix.shrink }}.zip" --clobber --repo "$GITHUB_REPOSITORY"
