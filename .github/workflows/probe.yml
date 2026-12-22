@@ -20,38 +20,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "Probe ${{ github.run_number }}" --notes "Emulator boot logs of this run."
 
-  # The private job's conditions without its app: small machine, and the steps that ran before the emulator.
-  small:
+  # A boot script before it is used in a private repository: does it boot, run the script it is given, and keep its logs?
+  candidate:
     needs: release
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { id: small-own-35, api: 35, how: own, prelude: false, shrink: true }
-          - { id: small-own-36, api: 36, how: own, prelude: false, shrink: true }
-          - { id: small-prelude-own-35, api: 35, how: own, prelude: true, shrink: true }
-          - { id: small-prelude-action-35, api: 35, how: action, prelude: true, shrink: true }
-          - { id: big-prelude-own-35, api: 35, how: own, prelude: true, shrink: false }
+        shrink: [true, false]
     steps:
       - uses: actions/checkout@v7
-      - if: matrix.prelude
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - if: matrix.prelude
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - name: The steps the private job runs before the emulator
-        if: matrix.prelude
-        run: |
-          pip install -q pymupdf
-          curl -fsSL -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
-          java -jar bundletool.jar version
-          keytool -genkeypair -keystore throwaway.jks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -dname "CN=CI throwaway"
-          env | grep -E '^(LD_LIBRARY_PATH|JAVA_HOME|ANDROID|PATH|pythonLocation|PKG_CONFIG)' | cut -c1-400
       - name: Shrink the machine to a private runner's size
         if: matrix.shrink
         run: bash probe/shrink.sh | tee shrink.txt
@@ -60,31 +39,15 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Boot the emulator (own script, logs kept)
-        if: matrix.how == 'own'
-        env:
-          BOOT_TIMEOUT: 420
-          TRIES: 1
-        run: bash probe/boot.sh ${{ matrix.api }} out
-      - name: Boot with the action
-        if: matrix.how == 'action'
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api }}
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          emulator-options: ${{ env.EMU_OPTS }}
-          script: bash probe/in-emulator.sh
+      - name: Boot and run a script
+        run: bash probe/candidate.sh probe/in-emulator.sh
       - name: Attach the logs to the pre-release
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          R="${{ matrix.id }}-report.txt"
-          cat out/boot-report.txt out/action-report.txt out/preflight.txt shrink.txt > "$R" 2>/dev/null || true
+          R="candidate-shrink-${{ matrix.shrink }}-report.txt"
+          cat ci-out/emulator-boot.txt out/action-report.txt shrink.txt > "$R" 2>/dev/null || true
           [ -s "$R" ] || echo "nothing reached" > "$R"
-          echo "free at the end: $(free -m | awk '/Mem:/{print $7}') MB, disk $(df -h / | awk 'NR==2{print $4}')" >> "$R"
-          if [ -d out ]; then (cd out && zip -q "../${{ matrix.id }}.zip" ./*) || true; fi
-          gh release upload "$TAG" ${{ matrix.id }}* --clobber --repo "$GITHUB_REPOSITORY"
+          echo "disk free at the end: $(df -h / | awk 'NR==2{print $4}')" >> "$R"
+          gh release upload "$TAG" "$R" --clobber --repo "$GITHUB_REPOSITORY"
