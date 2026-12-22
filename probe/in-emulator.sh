@@ -7,7 +7,7 @@ say() { echo "$(date -u +%T) $*" | tee -a "$REPORT"; }
 . probe/ui.sh
 say "script reached: API $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 clean_bar
-adb shell am start -W -a android.settings.SETTINGS >/dev/null; sleep 3; shot settings-demo-bar
+adb shell am start -W -a android.settings.SETTINGS >/dev/null; sleep 3; shot bar-1; clean_bar; shot bar-2; demo exit; sleep 1; clean_bar; shot bar-3; adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1000 | tee -a "$REPORT"; adb logcat -d | grep -i demo | tail -20 | tee -a "$REPORT"; shot bar-4
 echo hello > sample.zip; adb push sample.zip /sdcard/Download/sample.zip >/dev/null
 adb shell "am start -W -a android.intent.action.CREATE_DOCUMENT -c android.intent.category.OPENABLE -t application/pdf --es android.intent.extra.TITLE 'Bob - chat record.pdf'" >/dev/null
 if wait_text 'SAVE|Save' 40; then keep_ui save-dialog; tap_text 'SAVE|Save'; sleep 4; keep_ui after-save; fi

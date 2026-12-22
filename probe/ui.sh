@@ -25,8 +25,9 @@ keep_ui() { adb exec-out cat /sdcard/ui.xml > "$OUT/ui-$1.xml" 2>/dev/null; adb 
 demo() { adb shell "am broadcast -a com.android.systemui.demo -e command $*" >/dev/null; }
 clean_bar() {
   adb shell settings put global sysui_demo_allowed 1; adb shell settings put global hide_error_dialogs 1
-  demo enter; demo clock -e hhmm 1000; demo notifications -e visible false; demo battery -e level 100 -e plugged false
-  demo network -e wifi show -e level 4 -e fully true; demo network -e mobile hide
+  sleep 3 # SystemUI must have seen the setting, else it drops the commands
+  demo enter; sleep 1; demo clock -e hhmm 1000; demo notifications -e visible false; demo battery -e level 100 -e plugged false
+  demo network -e mobile hide; demo network -e satellite hide; demo network -e wifi show -e level 4 -e fully true; sleep 1
 }
 # Share a file of the Download folder from Android's own Files app: long press on $1, then Share. Ends on the system share sheet.
 files_share() {
