@@ -28,3 +28,13 @@ clean_bar() {
   demo enter; demo clock -e hhmm 1000; demo notifications -e visible false; demo battery -e level 100 -e plugged false
   demo network -e wifi show -e level 4 -e fully true; demo network -e mobile hide
 }
+# Share a file of the Download folder from Android's own Files app: long press on $1, then Share. Ends on the system share sheet.
+files_share() {
+  adb shell "am start -W -a android.intent.action.VIEW -t vnd.android.document/root -d content://com.android.externalstorage.documents/root/primary" >/dev/null 2>&1
+  tap_text 'Download' 20; sleep 2
+  local xy end=$((SECONDS + 20))
+  while [ $SECONDS -lt $end ]; do xy=$(find_text "$1"); [ -n "$xy" ] && break; sleep 1; done
+  if [ -z "$xy" ]; then say "Files app: $1 not found"; keep_ui files-missing; return 1; fi
+  adb shell "input swipe $xy $xy 1200"; sleep 2; keep_ui files-selected
+  tap_text 'Share' 10; sleep 4; keep_ui files-share-sheet
+}
